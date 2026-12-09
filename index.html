@@ -16,6 +16,8 @@
       --primary-hover: #4f46e5;
       --success: #10b981;
       --warning: #f59e0b;
+      --diff-bg: rgba(16, 185, 129, 0.22);
+      --diff-line: #10b981;
       --radius: 12px;
     }
 
@@ -72,7 +74,7 @@
       display: flex;
       flex-direction: column;
       gap: 6px;
-      min-width: 160px;
+      min-width: 170px;
       flex: 1;
     }
 
@@ -139,6 +141,8 @@
       padding: 12px 16px;
       border-bottom: 1px solid var(--border);
       background: rgba(255, 255, 255, 0.02);
+      gap: 10px;
+      flex-wrap: wrap;
     }
 
     .panel-title {
@@ -146,23 +150,68 @@
       font-weight: 600;
     }
 
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
     .stats {
       font-size: 0.8rem;
       color: var(--muted);
     }
 
-    textarea {
+    .toggle-diff {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      cursor: pointer;
+      text-transform: none;
+      letter-spacing: 0;
+      font-weight: 500;
+      user-select: none;
+    }
+
+    .toggle-diff input {
+      accent-color: var(--success);
+      cursor: pointer;
+    }
+
+    textarea, .output-view {
       width: 100%;
-      min-height: 320px;
+      min-height: 330px;
+      max-height: 520px;
       background: transparent;
       color: var(--text);
       border: none;
       padding: 16px;
       font-size: 0.98rem;
       line-height: 1.65;
-      resize: vertical;
       font-family: inherit;
       outline: none;
+      overflow-y: auto;
+    }
+
+    textarea {
+      resize: vertical;
+    }
+
+    .output-view {
+      white-space: pre-wrap;
+      word-wrap: break-word;
+    }
+
+    .output-view.empty {
+      color: var(--muted);
+    }
+
+    .diff-added {
+      background: var(--diff-bg);
+      border-bottom: 2px solid var(--diff-line);
+      border-radius: 3px;
+      padding: 0 2px;
     }
 
     .panel-footer {
@@ -173,6 +222,7 @@
       border-top: 1px solid var(--border);
       gap: 10px;
       flex-wrap: wrap;
+      margin-top: auto;
     }
 
     button {
@@ -270,7 +320,7 @@
     <header>
       <div>
         <h1>Humanizador de Texto</h1>
-        <p class="subtitle">Convierte textos robóticos o generados por IA en redacción natural y fluida.</p>
+        <p class="subtitle">Rompe patrones estadísticos de IA manteniendo tu voz y el sentido original.</p>
       </div>
       <span id="statusBadge" class="badge">Modo Local listo</span>
     </header>
@@ -279,8 +329,9 @@
       <div class="control-group">
         <label for="modeSelect">Motor</label>
         <select id="modeSelect">
-          <option value="local">Local (Gratis, sin API)</option>
-          <option value="gemini">IA con Gemini (API Key)</option>
+          <option value="local" selected>Local Potenciado (Gratis, sin API)</option>
+          <option value="hibrido">Híbrido: Gemini + Huella Local (API Key)</option>
+          <option value="gemini">Solo Gemini 2.5 (2 pasadas, API Key)</option>
         </select>
       </div>
 
@@ -325,12 +376,18 @@
       <div class="panel">
         <div class="panel-header">
           <span class="panel-title">Texto humanizado</span>
-          <span class="stats" id="outputStats">0 palabras · 0 caracteres</span>
+          <div class="header-right">
+            <label class="toggle-diff">
+              <input type="checkbox" id="showDiffToggle" checked />
+              Mostrar cambios
+            </label>
+            <span class="stats" id="outputStats">0 palabras · 0 caracteres</span>
+          </div>
         </div>
-        <textarea id="outputText" readonly placeholder="Aquí aparecerá el resultado..."></textarea>
+        <div id="outputView" class="output-view empty" role="region" aria-live="polite">Aquí aparecerá el resultado...</div>
         <div class="panel-footer">
           <span class="stats" id="readabilityInfo"></span>
-          <button class="btn-secondary" id="copyBtn">Copiar resultado</button>
+          <button class="btn-secondary" id="copyBtn" disabled>Copiar resultado</button>
         </div>
       </div>
     </main>
@@ -348,15 +405,20 @@
     const apiKeyBox = document.getElementById('apiKeyBox');
     const apiKeyInput = document.getElementById('apiKeyInput');
     const inputText = document.getElementById('inputText');
-    const outputText = document.getElementById('outputText');
+    const outputView = document.getElementById('outputView');
     const inputStats = document.getElementById('inputStats');
     const outputStats = document.getElementById('outputStats');
+    const readabilityInfo = document.getElementById('readabilityInfo');
+    const showDiffToggle = document.getElementById('showDiffToggle');
     const humanizeBtn = document.getElementById('humanizeBtn');
     const clearBtn = document.getElementById('clearBtn');
     const copyBtn = document.getElementById('copyBtn');
     const statusBadge = document.getElementById('statusBadge');
     const changesLog = document.getElementById('changesLog');
     const changesList = document.getElementById('changesList');
+
+    let lastOriginalText = '';
+    let lastOutputText = '';
 
     const savedKey = localStorage.getItem('gemini_humanizer_key');
     if (savedKey) apiKeyInput.value = savedKey;
@@ -366,10 +428,18 @@
     });
 
     modeSelect.addEventListener('change', () => {
-      const isGemini = modeSelect.value === 'gemini';
-      apiKeyBox.classList.toggle('visible', isGemini);
-      statusBadge.textContent = isGemini ? 'Modo IA (Gemini)' : 'Modo Local listo';
-      statusBadge.className = isGemini ? 'badge warn' : 'badge';
+      const needsKey = modeSelect.value !== 'local';
+      apiKeyBox.classList.toggle('visible', needsKey);
+      if (modeSelect.value === 'local') {
+        statusBadge.textContent = 'Modo Local listo';
+        statusBadge.className = 'badge';
+      } else if (modeSelect.value === 'hibrido') {
+        statusBadge.textContent = 'Híbrido (Gemini + Local)';
+        statusBadge.className = 'badge warn';
+      } else {
+        statusBadge.textContent = 'Gemini 2.5 (2 pasadas)';
+        statusBadge.className = 'badge warn';
+      }
     });
 
     function countStats(text) {
@@ -378,60 +448,172 @@
       return `${words} palabras · ${text.length} caracteres`;
     }
 
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function computeBurstiness(text) {
+      const sentences = text
+        .split(/(?<=[.!?])\s+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      if (sentences.length < 2) return '';
+      const lengths = sentences.map(s => s.split(/\s+/).length);
+      const mean = lengths.reduce((a, b) => a + b, 0) / lengths.length;
+      const variance = lengths.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / lengths.length;
+      const stdDev = Math.sqrt(variance);
+      const label = stdDev >= 6.5 ? 'variado' : stdDev >= 3.5 ? 'medio' : 'uniforme';
+      return `Ritmo: ${label} (±${stdDev.toFixed(1)} pal/oración)`;
+    }
+
+    function renderDiffHtml(orig, res) {
+      if (!orig || !res) return escapeHtml(res);
+      const a = orig.split(/(\s+)/);
+      const b = res.split(/(\s+)/);
+      if (a.length > 900 || b.length > 900) {
+        return escapeHtml(res);
+      }
+
+      const n = a.length;
+      const m = b.length;
+      const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+
+      for (let i = n - 1; i >= 0; i--) {
+        for (let j = m - 1; j >= 0; j--) {
+          if (a[i] === b[j]) dp[i][j] = 1 + dp[i + 1][j + 1];
+          else dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+        }
+      }
+
+      let i = 0, j = 0;
+      let html = '';
+      let buffer = '';
+
+      const flushBuffer = () => {
+        if (buffer) {
+          if (buffer.trim()) html += `<span class="diff-added">${escapeHtml(buffer)}</span>`;
+          else html += escapeHtml(buffer);
+          buffer = '';
+        }
+      };
+
+      while (i < n && j < m) {
+        if (a[i] === b[j]) {
+          flushBuffer();
+          html += escapeHtml(b[j]);
+          i++; j++;
+        } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+          i++;
+        } else {
+          buffer += b[j];
+          j++;
+        }
+      }
+      while (j < m) {
+        buffer += b[j];
+        j++;
+      }
+      flushBuffer();
+      return html;
+    }
+
+    function updateOutputDisplay() {
+      if (!lastOutputText) {
+        outputView.textContent = 'Aquí aparecerá el resultado...';
+        outputView.classList.add('empty');
+        copyBtn.disabled = true;
+        readabilityInfo.textContent = '';
+        return;
+      }
+      outputView.classList.remove('empty');
+      copyBtn.disabled = false;
+      if (showDiffToggle.checked && lastOriginalText) {
+        outputView.innerHTML = renderDiffHtml(lastOriginalText, lastOutputText);
+      } else {
+        outputView.textContent = lastOutputText;
+      }
+      readabilityInfo.textContent = computeBurstiness(lastOutputText);
+    }
+
+    showDiffToggle.addEventListener('change', updateOutputDisplay);
+
     inputText.addEventListener('input', () => {
       inputStats.textContent = countStats(inputText.value);
     });
 
     clearBtn.addEventListener('click', () => {
       inputText.value = '';
-      outputText.value = '';
+      lastOriginalText = '';
+      lastOutputText = '';
       inputStats.textContent = countStats('');
       outputStats.textContent = countStats('');
       changesLog.classList.remove('visible');
+      updateOutputDisplay();
     });
 
     copyBtn.addEventListener('click', async () => {
-      if (!outputText.value) return;
-      await navigator.clipboard.writeText(outputText.value);
+      if (!lastOutputText) return;
+      await navigator.clipboard.writeText(lastOutputText);
       const original = copyBtn.textContent;
       copyBtn.textContent = '¡Copiado!';
       setTimeout(() => (copyBtn.textContent = original), 1500);
     });
 
-    // Motor local sin API: emula la huella estilística real del usuario
+    // Motor local potenciado: rompe simetría de IA e inyecta giros humanos reales
     function humanizeLocal(text, tone, intensity) {
       const applied = [];
       let result = text;
 
-      // 1. Reemplazo de muletillas y conectores rígidos de IA por transiciones reales del usuario
+      // 1. Reemplazo de muletillas y conectores rígidos típicos de LLM
       const aiCliches = [
-        [/\bEn el mundo actual,?\s*/gi, 'Hoy día, ', 'Reemplazado "En el mundo actual" por "Hoy día"'],
+        [/\bEn el mundo actual,?\s*/gi, 'Hoy día, ', 'Reemplazado "En el mundo actual"'],
         [/\bEn la actualidad,?\s*/gi, 'Actualmente, ', 'Reemplazado "En la actualidad"'],
+        [/\bHoy en día,?\s*/gi, 'Hoy día, ', 'Ajustado "Hoy en día"'],
         [/\bEn este sentido,?\s*/gi, 'De esta manera, ', 'Reemplazado "En este sentido"'],
+        [/\bEn este contexto,?\s*/gi, 'Bajo este panorama, ', 'Reemplazado "En este contexto"'],
         [/\bDe este modo,?\s*/gi, 'De esta manera, ', 'Reemplazado "De este modo"'],
         [/\bPor ende,?\s*/gi, 'Y es por eso que ', 'Reemplazado "Por ende"'],
         [/\bCabe destacar que\s*/gi, 'Conviene señalar que ', 'Suavizado "Cabe destacar que"'],
         [/\bCabe señalar que\s*/gi, 'Conviene señalar que ', 'Suavizado "Cabe señalar que"'],
+        [/\bCabe mencionar que\s*/gi, 'Vale tener en cuenta que ', 'Suavizado "Cabe mencionar que"'],
+        [/\bCabe recalcar que\s*/gi, 'Conviene recordar que ', 'Suavizado "Cabe recalcar que"'],
         [/\bEs importante mencionar que\s*/gi, 'Vale señalar que ', 'Suavizado "Es importante mencionar"'],
+        [/\bEs importante destacar que\s*/gi, 'Conviene resaltar que ', 'Suavizado "Es importante destacar"'],
         [/\bEs fundamental señalar que\s*/gi, 'La idea es tener presente que ', 'Ajustado "Es fundamental señalar"'],
         [/\bEs necesario destacar que\s*/gi, 'Conviene destacar que ', 'Suavizado "Es necesario destacar"'],
+        [/\bEs preciso señalar que\s*/gi, 'Hay que notar que ', 'Suavizado "Es preciso señalar"'],
+        [/\bResulta fundamental\b/gi, 'se vuelve clave', 'Suavizado "Resulta fundamental"'],
+        [/\bSe torna indispensable\b/gi, 'hace falta', 'Suavizado "Se torna indispensable"'],
         [/\bEn conclusión,?\s*/gi, 'De esta manera, ', 'Reemplazado "En conclusión"'],
+        [/\bEn definitiva,?\s*/gi, 'Al fin y al cabo, ', 'Reemplazado "En definitiva"'],
         [/\bEn última instancia,?\s*/gi, 'Al final, ', 'Reemplazado "En última instancia"'],
         [/\bPor lo tanto,?\s*/gi, 'Y es por eso que ', 'Reemplazado "Por lo tanto"'],
-        [/\bPor consiguiente,?\s*/gi, 'De esta manera, ', 'Reemplazado "Por consiguiente"'],
+        [/\bPor consiguiente,?\s*/gi, 'Así que ', 'Reemplazado "Por consiguiente"'],
         [/\bSin embargo,?\s*/gi, 'Por otra parte, ', 'Variado "Sin embargo"'],
         [/\bNo obstante,?\s*/gi, 'Aun así, ', 'Variado "No obstante"'],
-        [/\bAdemás,?\s*/gi, 'Aunado a esto, ', 'Reemplazado "Además" por "Aunado a esto"'],
-        [/\bAsimismo,?\s*/gi, 'De igual manera, ', 'Reemplazado "Asimismo" por "De igual manera"'],
+        [/\bAdemás,?\s*/gi, 'Aunado a esto, ', 'Reemplazado "Además"'],
+        [/\bAsimismo,?\s*/gi, 'De igual manera, ', 'Reemplazado "Asimismo"'],
+        [/\bDe igual forma,?\s*/gi, 'Igual, ', 'Simplificado "De igual forma"'],
         [/\bEn resumen,?\s*/gi, 'En pocas palabras, ', 'Reemplazado "En resumen"'],
         [/\bSin lugar a dudas,?\s*/gi, '', 'Eliminado relleno "Sin lugar a dudas"'],
+        [/\bNo cabe duda de que\s*/gi, 'Es claro que ', 'Simplificado "No cabe duda"'],
         [/\bJuega un papel fundamental\b/gi, 'cobra mayor relevancia', 'Naturalizado "papel fundamental"'],
         [/\bDesempeña un rol crucial\b/gi, 'resulta clave', 'Naturalizado "rol crucial"'],
         [/\bCon el objetivo de\b/gi, 'a fin de poder', 'Ajustado "Con el objetivo de"'],
         [/\bCon la finalidad de\b/gi, 'a fin de poder', 'Ajustado "Con la finalidad de"'],
         [/\bDebido a que\b/gi, 'esto debido a que', 'Ajustado nexo causal'],
-        [/\bDado que\b/gi, 'siendo que', 'Ajustado "Dado que" a "siendo que"'],
-        [/\bPuesto que\b/gi, 'ya que', 'Simplificado "Puesto que"']
+        [/\bDado que\b/gi, 'siendo que', 'Ajustado "Dado que"'],
+        [/\bPuesto que\b/gi, 'ya que', 'Simplificado "Puesto que"'],
+        [/\bA lo largo de\b/gi, 'durante', 'Simplificado "A lo largo de"'],
+        [/\bEn el ámbito de\b/gi, 'dentro de', 'Simplificado "En el ámbito de"'],
+        [/\bDe manera significativa\b/gi, 'bastante', 'Naturalizado "de manera significativa"'],
+        [/\bImpacto significativo\b/gi, 'efecto fuerte', 'Naturalizado "impacto significativo"'],
+        [/\bSolución integral\b/gi, 'salida completa', 'Naturalizado "solución integral"'],
+        [/\bEnfoque holístico\b/gi, 'mirada completa', 'Naturalizado "enfoque holístico"']
       ];
 
       aiCliches.forEach(([regex, replacement, label]) => {
@@ -441,7 +623,7 @@
         }
       });
 
-      // 2. Vocabulario natural del usuario (evitar palabras de diccionario típicas de IA)
+      // 2. Vocabulario natural (evitar léxico de diccionario típico de IA)
       const vocabMap = [
         [/\bProporcionar\b/gi, 'brindar'],
         [/\bProporciona\b/gi, 'brinda'],
@@ -455,7 +637,11 @@
         [/\bPrimordial\b/gi, 'imperante'],
         [/\bOptimizar\b/gi, 'mejorar'],
         [/\bImplementar\b/gi, 'aplicar'],
-        [/\bUtilizar\b/gi, 'usar']
+        [/\bUtilizar\b/gi, 'usar'],
+        [/\bPotenciar\b/gi, 'impulsar'],
+        [/\bMaximizar\b/gi, 'aprovechar al máximo'],
+        [/\bMitigar\b/gi, 'reducir'],
+        [/\bFomentar\b/gi, 'impulsar']
       ];
 
       let vocabChanged = false;
@@ -465,20 +651,20 @@
           vocabChanged = true;
         }
       });
-      if (vocabChanged) applied.push('Vocabulario ajustado a tu estilo');
+      if (vocabChanged) applied.push('Vocabulario ajustado');
 
-      // 3. Ajustes según tono elegido
+      // 3. Ajustes según tono
       if (tone === 'academico') {
         result = result
           .replace(/\bDemuestra que\b/gi, 'busca demostrar en lo posible que')
           .replace(/\bGarantiza\b/gi, 'puede contribuir a')
           .replace(/\bEn este caso\b/gi, 'en el caso particular');
-        applied.push('Aplicada cautela argumentativa');
+        applied.push('Cautela argumentativa aplicada');
       } else if (tone === 'profesional') {
         result = result
           .replace(/\bEn el caso de\b/gi, 'En el caso particular de')
           .replace(/\bPara lograr\b/gi, 'a fin de poder lograr');
-        applied.push('Ajustado registro profesional/institucional');
+        applied.push('Registro profesional ajustado');
       } else if (tone === 'cercano' || tone === 'natural') {
         result = result
           .replace(/\bA través de\b/gi, 'mediante')
@@ -486,11 +672,33 @@
           .replace(/\bDada la naturaleza de\b/gi, 'Por la naturaleza de');
       }
 
-      // 4. Ritmo y construcción acumulativa (romper simetría de IA)
+      // 4. Ruptura de ritmo (Burstiness) y simetría
       if (intensity === 'equilibrado' || intensity === 'profundo') {
         if (/;\s+/.test(result)) {
           result = result.replace(/;\s+/g, '. ');
-          applied.push('Variación de ritmo en frases largas');
+          applied.push('Ruptura de punto y coma');
+        }
+
+        // Dividir oraciones muy largas (>26 palabras) en nexos internos para crear asimetría
+        const sentences = result.split(/(?<=[.!?])\s+/);
+        let splitCount = 0;
+        const varied = sentences.map((s) => {
+          const words = s.trim().split(/\s+/);
+          if (words.length > 26) {
+            const splitRegex = /,\s+(lo cual|lo que|ya que|mientras que|aunque)\s+/i;
+            if (splitRegex.test(s)) {
+              splitCount++;
+              return s.replace(splitRegex, (_, conj) => {
+                const cap = conj.charAt(0).toUpperCase() + conj.slice(1);
+                return `. ${cap} `;
+              });
+            }
+          }
+          return s;
+        });
+        if (splitCount > 0) {
+          result = varied.join(' ');
+          applied.push('Asimetría en oraciones largas');
         }
       }
 
@@ -501,11 +709,32 @@
           .replace(/\.\s+Esto permite\b/gi, ', lo que permite')
           .replace(/\.\s+Esto genera\b/gi, ', generando así')
           .replace(/\.\s+Esto aumenta\b/gi, ', aumentando así');
-        applied.push('Construcción acumulativa con gerundios y nexos');
+
+        // Evitar que párrafos seguidos arranquen con el mismo conector
+        const paragraphs = result.split(/\n{2,}/);
+        if (paragraphs.length > 1) {
+          let prevFirst = '';
+          const altOpeners = ['De hecho, ', 'En la práctica, ', 'Visto así, '];
+          let altIdx = 0;
+          const fixedParas = paragraphs.map((p) => {
+            const firstWord = (p.trim().split(/\s+/)[0] || '').toLowerCase();
+            if (firstWord && firstWord === prevFirst && p.length > 40) {
+              const opener = altOpeners[altIdx % altOpeners.length];
+              altIdx++;
+              prevFirst = opener.trim().split(/\s+/)[0].toLowerCase();
+              return opener + p.charAt(0).toLowerCase() + p.slice(1);
+            }
+            prevFirst = firstWord;
+            return p;
+          });
+          result = fixedParas.join('\n\n');
+        }
+        applied.push('Construcción acumulativa y variación de párrafos');
       }
 
+      // 5. Limpieza tipográfica final
       result = result
-        .replace(/\s{2,}/g, ' ')
+        .replace(/[ \t]{2,}/g, ' ')
         .replace(/\s+([.,;:])/g, '$1')
         .replace(/([.!?]\s+)([a-záéíóúñ])/g, (_, p1, p2) => p1 + p2.toUpperCase())
         .trim();
@@ -517,36 +746,7 @@
       return { text: result, changes: [...new Set(applied)] };
     }
 
-    async function humanizeWithGemini(text, tone, intensity, apiKey) {
-      const toneMap = {
-        natural: 'conversacional, reflexivo y cercano',
-        profesional: 'profesional e institucional, claro y directo, manteniendo la tercera persona si el texto original la usa',
-        academico: 'académico e investigativo, con cautela argumentativa ("en lo posible", "en el caso particular") y progresión lógica',
-        cercano: 'cercano, cálido y directo'
-      };
-
-      const intensityMap = {
-        suave: 'Haz ajustes mínimos solo para quitar rigidez y muletillas.',
-        equilibrado: 'Reescribe las frases necesarias para que suene 100% humano manteniendo el significado exacto.',
-        profundo: 'Reestructura los párrafos por completo, rompe la simetría y cambia el orden de las ideas sin perder ningún dato.'
-      };
-
-      const prompt = `Reescribe el siguiente texto en español para que parezca escrito por un humano real y supere detectores de IA.
-Tono deseado: ${toneMap[tone]}.
-Nivel de cambio: ${intensityMap[intensity]}
-
-Reglas estrictas para evitar detección de IA:
-1. ASIMETRÍA DE RITMO: mezcla oraciones muy cortas (4 a 7 palabras) con oraciones largas y explicativas (25+ palabras). Nunca mantengas un largo uniforme entre frases seguidas.
-2. CERO ESTRUCTURA SIMÉTRICA: evita que todos los párrafos tengan el mismo tamaño o empiecen igual.
-3. RESPETA LA VOZ DEL ORIGINAL: si el texto está en tercera persona o describe hechos de una empresa, mantén esa perspectiva (no inventes "nosotros" o "debemos" si no están en el original).
-4. PROHIBIDO usar muletillas de IA: "en conclusión", "cabe destacar", "en el mundo actual", "en última instancia", "sin lugar a dudas", "juega un papel fundamental", "es importante mencionar", "a su vez", "por otra parte".
-5. Devuelve ÚNICAMENTE el texto reescrito, sin explicaciones.
-
-Texto original:
-"""
-${text}
-"""`;
-
+    async function callGemini(prompt, apiKey, temperature = 0.95) {
       const response = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
@@ -555,8 +755,8 @@ ${text}
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {
-              temperature: 1.15,
-              topP: 0.95
+              temperature,
+              topP: 0.92
             }
           })
         }
@@ -573,6 +773,57 @@ ${text}
       return output;
     }
 
+    async function humanizeWithGemini(text, tone, intensity, apiKey) {
+      const toneMap = {
+        natural: 'conversacional, directo y sin adornos de ensayo escolar',
+        profesional: 'profesional, claro y directo, manteniendo la tercera persona si el original la usa',
+        academico: 'académico con cautela argumentativa ("en lo posible", "en el caso particular") y sin frases hechas',
+        cercano: 'cercano, cálido y coloquial sin perder claridad'
+      };
+
+      const intensityMap = {
+        suave: 'Ajusta lo mínimo para quitar rigidez y conectores artificiales.',
+        equilibrado: 'Cambia el orden de las cláusulas y la longitud de las oraciones manteniendo todos los datos exactos.',
+        profundo: 'Desarma la estructura de los párrafos por completo y vuelve a contar las mismas ideas con ritmo irregular.'
+      };
+
+      // Pasada 1: Reescritura rompiendo simetría y tríadas de IA
+      const pass1Prompt = `Reescribe este texto en español como lo escribiría una persona real escribiendo rápido pero con claridad.
+Tono: ${toneMap[tone]}.
+Nivel: ${intensityMap[intensity]}
+
+Reglas anti-detección obligatorias:
+1. PROHIBIDO usar tríadas simétricas ("X, Y y Z" en cada párrafo) ni contrastes de libro ("No solo X, sino también Y", "Más allá de X").
+2. ASIMETRÍA REAL: alterna frases muy cortas (4-7 palabras) con explicaciones largas (24+ palabras). Nunca pongas 3 frases seguidas de largo parecido.
+3. CONSERVA LOS DATOS Y LA VOZ: no inventes cifras, no cambies de 3ª persona a 1ª persona si el texto no lo hace.
+4. CERO MULETILLAS DE IA: prohibido "cabe destacar", "en conclusión", "en el mundo actual", "sin lugar a dudas", "es importante mencionar", "resulta fundamental", "desempeña un rol".
+5. Devuelve SOLO el texto reescrito.
+
+Texto:
+"""
+${text}
+"""`;
+
+      const draft1 = await callGemini(pass1Prompt, apiKey, 0.98);
+
+      // Pasada 2: Auditoría y corrección de frases que aún suenen a LLM
+      const pass2Prompt = `Actúa como editor humano estricto. Lee el siguiente borrador y detecta cualquier frase que suene pulida en exceso, simétrica o escrita por ChatGPT/Gemini.
+Reescribe SOLO esas partes para que tengan un ritmo más desigual y cotidiano, manteniendo exactamente los mismos hechos y datos del texto original.
+Devuelve únicamente el texto final limpio, sin comentarios.
+
+Original de referencia (para no perder datos):
+"""
+${text}
+"""
+
+Borrador a pulir:
+"""
+${draft1}
+"""`;
+
+      return await callGemini(pass2Prompt, apiKey, 0.9);
+    }
+
     humanizeBtn.addEventListener('click', async () => {
       const text = inputText.value.trim();
       if (!text) return;
@@ -584,27 +835,40 @@ ${text}
       humanizeBtn.disabled = true;
       humanizeBtn.textContent = 'Procesando...';
       changesLog.classList.remove('visible');
+      lastOriginalText = text;
 
       try {
-        if (mode === 'gemini') {
+        if (mode === 'local') {
+          const { text: result, changes } = humanizeLocal(text, tone, intensity);
+          lastOutputText = result;
+          if (changes.length > 0) {
+            changesList.innerHTML = changes.map(c => `<li>${escapeHtml(c)}</li>`).join('');
+            changesLog.classList.add('visible');
+          }
+        } else {
           const key = apiKeyInput.value.trim();
           if (!key) {
             alert('Por favor ingresa tu Gemini API Key o cambia al modo Local.');
             return;
           }
-          const result = await humanizeWithGemini(text, tone, intensity, key);
-          outputText.value = result;
-          changesList.innerHTML = '<li>Reescritura completa con Gemini 2.5 Flash</li>';
-          changesLog.classList.add('visible');
-        } else {
-          const { text: result, changes } = humanizeLocal(text, tone, intensity);
-          outputText.value = result;
-          if (changes.length > 0) {
-            changesList.innerHTML = changes.map(c => `<li>${c}</li>`).join('');
+          humanizeBtn.textContent = 'Reescribiendo (pasada 1/2)...';
+          const aiText = await humanizeWithGemini(text, tone, intensity, key);
+
+          if (mode === 'hibrido') {
+            const { text: finalResult, changes } = humanizeLocal(aiText, tone, intensity);
+            lastOutputText = finalResult;
+            const list = ['Gemini 2.5 (2 pasadas)', ...changes];
+            changesList.innerHTML = list.map(c => `<li>${escapeHtml(c)}</li>`).join('');
+            changesLog.classList.add('visible');
+          } else {
+            lastOutputText = aiText;
+            changesList.innerHTML = '<li>Reescritura en 2 pasadas con Gemini 2.5 Flash</li>';
             changesLog.classList.add('visible');
           }
         }
-        outputStats.textContent = countStats(outputText.value);
+
+        outputStats.textContent = countStats(lastOutputText);
+        updateOutputDisplay();
       } catch (err) {
         alert('Error al humanizar: ' + err.message);
       } finally {
