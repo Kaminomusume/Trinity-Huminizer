@@ -399,28 +399,35 @@
       setTimeout(() => (copyBtn.textContent = original), 1500);
     });
 
-    // Motor local basado en reglas para eliminar patrones típicos de IA
+    // Motor local basado en reglas de estilo natural y eliminación de patrones de IA
     function humanizeLocal(text, tone, intensity) {
       const applied = [];
       let result = text;
 
       const aiCliches = [
-        [/\bEn el mundo actual,?\s*/gi, 'Hoy en día, ', 'Eliminada muletilla "En el mundo actual"'],
-        [/\bCabe destacar que\s*/gi, 'Vale la pena notar que ', 'Suavizado "Cabe destacar que"'],
-        [/\bEs importante mencionar que\s*/gi, 'Conviene tener en cuenta que ', 'Suavizado "Es importante mencionar"'],
-        [/\bEn conclusión,?\s*/gi, 'Al final, ', 'Reemplazado "En conclusión"'],
-        [/\bPor lo tanto,?\s*/gi, 'Así que ', 'Reemplazado "Por lo tanto"'],
-        [/\bSin embargo,?\s*/gi, 'Aunque ', 'Variado "Sin embargo"'],
-        [/\bAdemás,?\s*/gi, 'También ', 'Variado "Además"'],
-        [/\bAsimismo,?\s*/gi, 'De igual forma, ', 'Reemplazado "Asimismo"'],
-        [/\bNo obstante,?\s*/gi, 'Aun así, ', 'Reemplazado "No obstante"'],
+        [/\bEn el mundo actual,?\s*/gi, 'Hoy día, ', 'Reemplazado "En el mundo actual" por "Hoy día"'],
+        [/\bEn la actualidad,?\s*/gi, 'Actualmente, ', 'Reemplazado "En la actualidad"'],
+        [/\bCabe destacar que\s*/gi, 'Debemos destacar que ', 'Ajustado "Cabe destacar que"'],
+        [/\bEs importante mencionar que\s*/gi, 'Conviene señalar que ', 'Ajustado "Es importante mencionar"'],
+        [/\bEs fundamental señalar que\s*/gi, 'La idea es tener claro que ', 'Ajustado "Es fundamental señalar"'],
+        [/\bEn conclusión,?\s*/gi, 'De esta manera, ', 'Reemplazado "En conclusión"'],
+        [/\bEn última instancia,?\s*/gi, 'Al final, ', 'Reemplazado "En última instancia"'],
+        [/\bPor lo tanto,?\s*/gi, 'Y es por eso que ', 'Reemplazado "Por lo tanto"'],
+        [/\bPor consiguiente,?\s*/gi, 'De esta manera, ', 'Reemplazado "Por consiguiente"'],
+        [/\bSin embargo,?\s*/gi, 'Por otra parte, ', 'Variado "Sin embargo"'],
+        [/\bNo obstante,?\s*/gi, 'Aun así, ', 'Variado "No obstante"'],
+        [/\bAdemás,?\s*/gi, 'Aunado a esto, ', 'Reemplazado "Además" por "Aunado a esto"'],
+        [/\bAsimismo,?\s*/gi, 'De igual manera, ', 'Reemplazado "Asimismo" por "De igual manera"'],
         [/\bEn resumen,?\s*/gi, 'En pocas palabras, ', 'Reemplazado "En resumen"'],
-        [/\bFundamentalmente,?\s*/gi, 'En el fondo, ', 'Reemplazado "Fundamentalmente"'],
+        [/\bSin lugar a dudas,?\s*/gi, '', 'Eliminado relleno "Sin lugar a dudas"'],
+        [/\bJuega un papel fundamental\b/gi, 'cobra mayor relevancia', 'Naturalizado "papel fundamental"'],
+        [/\bDesempeña un rol crucial\b/gi, 'resulta clave', 'Naturalizado "rol crucial"'],
         [/\bCrucial\b/gi, 'clave', 'Suavizado "crucial"'],
-        [/\bPrimordial\b/gi, 'esencial', 'Suavizado "primordial"'],
+        [/\bPrimordial\b/gi, 'imperante', 'Ajustado "primordial"'],
         [/\bOptimizar\b/gi, 'mejorar', 'Suavizado "optimizar"'],
         [/\bImplementar\b/gi, 'aplicar', 'Suavizado "implementar"'],
-        [/\bUtilizar\b/gi, 'usar', 'Simplificado "utilizar"']
+        [/\bUtilizar\b/gi, 'usar', 'Simplificado "utilizar"'],
+        [/\bCon el objetivo de\b/gi, 'a fin de poder', 'Ajustado "Con el objetivo de"']
       ];
 
       aiCliches.forEach(([regex, replacement, label]) => {
@@ -432,20 +439,25 @@
 
       if (tone === 'cercano' || tone === 'natural') {
         result = result
-          .replace(/\bPor consiguiente,?\s*/gi, 'Por eso, ')
-          .replace(/\bCon el objetivo de\s*/gi, 'para ')
-          .replace(/\bA través de\s*/gi, 'mediante ');
+          .replace(/\bA través de\b/gi, 'mediante')
+          .replace(/\bCon respecto a\b/gi, 'respecto a');
+      }
+
+      if (intensity === 'equilibrado' || intensity === 'profundo') {
+        if (/;\s+/.test(result)) {
+          result = result.replace(/;\s+/g, '. ');
+          applied.push('Variación de ritmo en frases largas');
+        }
       }
 
       if (intensity === 'profundo') {
-        // Romper oraciones muy largas en comas o puntos y coma para dar ritmo más humano
-        result = result.replace(/;\s+/g, '. ');
-        applied.push('División de frases largas');
+        result = result.replace(/,\s+lo (que|cual)\s+/gi, '. Lo $1 ');
+        applied.push('Corte de oraciones compuestas para mayor naturalidad');
       }
 
-      // Limpiar espacios dobles y capitalizar tras punto
       result = result
         .replace(/\s{2,}/g, ' ')
+        .replace(/\s+([.,;:])/g, '$1')
         .replace(/([.!?]\s+)([a-záéíóúñ])/g, (_, p1, p2) => p1 + p2.toUpperCase())
         .trim();
 
@@ -458,25 +470,28 @@
 
     async function humanizeWithGemini(text, tone, intensity, apiKey) {
       const toneMap = {
-        natural: 'natural, fluido y conversacional, como lo escribiría una persona real',
-        profesional: 'profesional, claro y directo, sin sonar robótico ni acartonado',
-        academico: 'académico y riguroso, pero con redacción humana y natural',
-        cercano: 'cercano, cálido y atractivo para redes sociales'
+        natural: 'natural, fluido y directo, como lo redactaría una persona real',
+        profesional: 'profesional, claro y con criterio propio, sin sonar acartonado',
+        academico: 'académico e institucional (estilo tesis o informe serio en español, usando conectores como "Aunado a esto", "Por otra parte", "De esta manera", "De igual manera")',
+        cercano: 'cercano, cálido y conversacional'
       };
 
       const intensityMap = {
-        suave: 'Haz ajustes mínimos solo para quitar rigidez.',
+        suave: 'Haz ajustes mínimos solo para quitar rigidez y muletillas.',
         equilibrado: 'Reescribe las frases necesarias para que suene 100% humano manteniendo el significado exacto.',
-        profundo: 'Reestructura los párrafos y varía el ritmo de las oraciones para máxima naturalidad, conservando todas las ideas.'
+        profundo: 'Reestructura los párrafos por completo, rompe la simetría y varía drásticamente el ritmo de las oraciones conservando todas las ideas.'
       };
 
-      const prompt = `Reescribe el siguiente texto en español para que suene completamente humano.
+      const prompt = `Reescribe el siguiente texto en español para que parezca escrito por un humano real y supere detectores de IA.
 Tono deseado: ${toneMap[tone]}.
 Nivel de cambio: ${intensityMap[intensity]}
-Reglas:
-- Elimina muletillas típicas de IA ("en conclusión", "cabe destacar", "en el mundo actual", etc.).
-- Varía la longitud de las frases.
-- No agregues explicaciones ni introducciones, devuelve ÚNICAMENTE el texto humanizado.
+
+Reglas estrictas anti-detección:
+1. Varía mucho la longitud de las oraciones: combina frases largas explicativas con frases cortas y directas (incluso de 4 a 8 palabras).
+2. Rompe la simetría entre párrafos: evita que todos los párrafos tengan el mismo largo o estructura.
+3. PROHIBIDO usar muletillas típicas de IA: "en conclusión", "cabe destacar", "en el mundo actual", "en última instancia", "sin lugar a dudas", "juega un papel fundamental", "es importante mencionar".
+4. Usa transiciones naturales como "Aunado a esto", "Por otra parte", "De esta manera", "Hoy día", "De igual manera".
+5. No agregues explicaciones ni introducciones, devuelve ÚNICAMENTE el texto reescrito.
 
 Texto original:
 """
